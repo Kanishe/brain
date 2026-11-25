@@ -43,7 +43,8 @@ RUN GLAB_TAG=$(curl -fsSL https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/re
     && dpkg -i /tmp/glab.deb \
     && rm /tmp/glab.deb
 
-RUN npm install -g @anthropic-ai/claude-code
+RUN npm install -g @anthropic-ai/claude-code@latest --include=optional --foreground-scripts \
+ && claude --version
 
 # brain CLI: fat jar + wrapper on PATH
 COPY --from=build /build/target/brain-tools.jar /opt/brain/brain-tools.jar
