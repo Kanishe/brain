@@ -25,6 +25,8 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do printf 'note %s\
 printf 'secret-ish' > "$A/.obsidian/plugins/remotely-save/data.json"
 printf '{}' > "$A/_remotely-save-metadata-on-remote.json"; printf 'x' > "$A/.claude/x"
 
+run_a --resync --dry-run; rc=$?
+check "resync-dry-run-copies-nothing" '[ $rc -eq 0 ] && ! hub_has work/n1.md && [ ! -e "$A/.sync-status" ]'
 run_a --resync; check "resync-a" '[ $? -eq 0 ]'
 run_b --resync; check "resync-b" '[ $? -eq 0 ]'
 check "manifest-synced" 'hub_has work/.brain.yml && [ -f "$B/work/.brain.yml" ]'

@@ -13,11 +13,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 FILTERS="${BRAIN_SYNC_FILTERS:-$HERE/filters.txt}"
 RCLONE="${RCLONE:-rclone}"
 
-mode=run
+resync=0
+dry=0
 for a in "$@"; do
   case "$a" in
-    --resync) mode=resync ;;
-    --dry-run) mode=dry ;;
+    --resync) resync=1 ;;
+    --dry-run) dry=1 ;;
     *) echo "usage: $0 [--resync|--dry-run]" >&2; exit 64 ;;
   esac
 done
@@ -29,7 +30,7 @@ remote="${BRAIN_REMOTE%/}"
 # --check-access needs the RCLONE_TEST marker on both sides, even for --resync. Seed it on both
 # sides, but only in the explicit --resync mode (a human action): a normal run must fail when the
 # marker is missing, because that means the wrong or an empty folder is mounted.
-if [ "$mode" = resync ]; then
+if [ "$resync" = 1 ]; then
   [ -f "$BRAIN_ROOT/RCLONE_TEST" ] || : > "$BRAIN_ROOT/RCLONE_TEST"
   # touch only when absent: some servers (Mail.ru WebDAV) cannot set the modtime of an existing file.
   "$RCLONE" lsf "$remote/RCLONE_TEST" >/dev/null 2>&1 || "$RCLONE" touch "$remote/RCLONE_TEST"
@@ -48,12 +49,12 @@ set -- bisync "$BRAIN_ROOT" "$remote" \
   --backup-dir2 "$remote-trash/$stamp" \
   --create-empty-src-dirs \
   --local-unicode-normalization $EXTRA
-[ "$mode" = resync ] && set -- "$@" --resync
-[ "$mode" = dry ] && set -- "$@" --dry-run
+if [ "$resync" = 1 ]; then set -- "$@" --resync; fi
+if [ "$dry" = 1 ]; then set -- "$@" --dry-run; fi
 
 log="$STATE/sync.log"
 if "$RCLONE" "$@" >>"$log" 2>&1; then
-  if [ "$mode" != dry ]; then
+  if [ "$dry" != 1 ]; then
     printf '%s ok\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" > "$BRAIN_ROOT/.sync-status"
   fi
 else
