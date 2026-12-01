@@ -11,8 +11,10 @@ When the user says «запиши»/«сохрани»:
    If ambiguous, ask — do not guess.
 2. Read the area manifest to get `layout` and `sensitivity`:
    `cat /brain/<area>/.brain.yml`
-3. PRIVACY BOUNDARY: if the material draws on a more protected area than the
-   target, do not merge it. Warn the user instead.
+3. SECRETS AND OUTSIDE WORLD: never write tokens, passwords, keys or cookies into
+   a note. Areas are all visible to every agent, so notes may link across areas;
+   only content that would leave the vault (public repo, chat, external service)
+   needs the user's explicit OK.
 4. Write the note following `/opt/brain/conventions/note-format.md`:
    filename `YYYY-MM-DD_topic.md`, full frontmatter including rich `keywords`
    (synonyms + natural phrases the user would later search by).
