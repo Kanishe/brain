@@ -1,0 +1,273 @@
+# Руководство разработчика: portable-brain
+
+Для тех, кто меняет код, образ, правила агента или синхронизацию. Как пользоваться системой каждый день:
+[USER-GUIDE.md](USER-GUIDE.md).
+
+## 1. Архитектура
+
+Три слоя с разными владельцами и жизненным циклом:
+
+```
+┌───────────────────────────── хост (Mac) ─────────────────────────────┐
+│  ~/brain  (vault, данные, Obsidian)                                  │
+│     ▲   ▲                                                            │
+│     │   └── sync/brain-sync.sh  (launchd, rclone bisync) ──▶ облако  │
+│     │ монтируется как /brain                                         │
+│  ┌──┴──────────────── Docker-образ portable-brain ───────────────┐   │
+│  │ Claude Code (Node 22)   brain CLI (Java 21, fat jar)           │   │
+│  │ /root/.claude: CLAUDE.md + skills  (из образа при каждом старте)│   │
+│  │ /opt/brain: conventions, templates, hooks, brain-tools.jar     │   │
+│  └────────────────────────────────────────────────────────────────┘   │
+│  ~/brain-claude → /root/.claude  (состояние Claude: логин, память)   │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+Принципы:
+- **Образ несёт правила, vault несёт данные.** В образ данные не кладём. Всё, что должно жить в vault
+  (общие правила `agent/AGENTS.md`, шаблоны, worklog), в этом репозитории не хранится.
+- **Детерминированное делает CLI, а не модель.** Индексы, поиск, валидация и создание областей выполняет
+  `brain`, агент их не воспроизводит руками.
+- **Самовосстановление.** Цепочка: манифест `.brain.yml` → индекс `MOC.md` → шапки заметок. Каждое звено
+  пересобирается из следующего.
+- **Синхронизация живёт на хосте, не в Docker.** `rclone` и `launchd` работают на Mac и никак не связаны с
+  образом.
+
+## 2. Карта репозитория
+
+| Путь | Что там |
+|:---|:---|
+| `src/main/java/brain/` | CLI: `Cli`, `Init`, `Index`, `Recall`, `Schema`, `Frontmatter`, `Yamls`, `Migrate` |
+| `src/test/java/brain/` | JUnit 5, по тесту на класс (`CliTest`, `RecallTest`, …) |
+| `bin/brain` | обёртка над jar, задаёт UTF-8 |
+| `templates/` | `note.md` (образец заметки), `area.brain.yml` (образец манифеста) |
+| `conventions/` | формат манифеста, заметки, индекса и маршрутизация; агент читает из `/opt/brain/conventions/` |
+| `skills/<имя>/SKILL.md` | скилы агента (`zapishi`, `vspomni`, `potreniruy`, `brain-init`, `setup-work`, `new-project`) |
+| `hooks/check-setup.sh` | хук SessionStart (предлагает `setup-work`, если не подключена ни одна работа) |
+| `claude/managed-settings.json` | регистрация хуков, ставится в `/etc/claude-code/managed-settings.json` |
+| `claude/settings.json` | плагин superpowers, `outputStyle`, разрешения (allow-list `brain *`, чтение `/brain`, `/opt/brain`) |
+| `CLAUDE.md` | инструкции агента (адаптер): окружение, ядро правил, импорт `@/brain/agent/AGENTS.md` |
+| `Dockerfile`, `docker-compose.yml`, `docker-entrypoint.sh` | образ и запуск |
+| `npx-skills.txt` | сторонние скилы, ставятся на этапе сборки образа |
+| `sync/` | синхронизация vault: `brain-sync.sh`, `filters.txt`, `install-launchd.sh`, `uninstall-launchd.sh`, `probe-remote.sh`, [README](../sync/README.md) |
+| `test/e2e.sh`, `test/sync-test.sh` | сквозная проверка CLI и сценарные тесты синхронизации |
+| `.github/workflows/ci.yml` | CI: unit-тесты, сборка jar, e2e |
+| `.claude/.plans/` | планы работ (не в `src/`; в `.gitignore` не входит, но каталог неотслеживаемый) |
+
+## 3. Команды `brain` (CLI)
+
+Java 21, одна зависимость — `snakeyaml`. Запуск: `brain <команда> …` (в контейнере команда в `PATH`; на хосте —
+`bin/brain` с `BRAIN_JAR=target/brain-tools.jar`). Разбор аргументов простой: каждый `--флаг` берёт
+следующий токен как значение; всё остальное — позиционные аргументы.
+
+Коды возврата: `0` успех, `1` отказ или ошибка проверки, `2` нет команды или команда неизвестна.
+
+### `brain init <путь> --area ИМЯ [--sensitivity УРОВЕНЬ] [--description ТЕКСТ] [--layout ШАБЛОН] [--keywords "a, b"]`
+
+**Для чего:** создать область — папку с манифестом `.brain.yml` и пустым индексом `MOC.md`.
+- `--sensitivity`: `public` | `personal` | `confidential`, по умолчанию `personal`; другое значение — ошибка.
+- `--layout`: шаблон имени для новых заметок, по умолчанию `<topic>`.
+- `--keywords`: список через запятую; помогает маршрутизации.
+- Идемпотентности внутри команды нет: повторный запуск перезапишет манифест. Entrypoint вызывает `init` только
+  если `.brain.yml` ещё нет.
+
+```bash
+brain init /brain/work --area work --sensitivity confidential
+brain init /brain/education --area education --description "Обучение" --layout "<it|english>/<topic>" --keywords "обучение, it, english"
+```
+
+### `brain index <каталог_области>`
+
+**Для чего:** пересобрать `MOC.md` из шапок заметок. Результат: файл с шапкой `type: index`, `generated: true` и
+строками `- [[имя]] — summary`, новые сверху (порядок по имени файла, обратный).
+- Отказывает (код `1`), если в каталоге нет `.brain.yml`: индекс рекурсивно обходит всё поддерево и не знает о
+  границах областей. На корне `/brain` его запускать нельзя.
+- Индекс плоский: он обходит поддерево целиком и складывает все найденные заметки в один `MOC.md` в том
+  каталоге, где его запустили. Индекс подпапки строится отдельным вызовом на ней. После переноса заметки между
+  подпапками пересоберите оба каталога (откуда и куда), чтобы убрать устаревшую запись.
+- Корневой `/brain/MOC.md` ведётся вручную.
+
+```bash
+brain index /brain/education/it
+```
+
+### `brain recall <корень_vault> "<фраза>" [--max-results N] [--into УРОВЕНЬ]`
+
+**Для чего:** найти заметки-кандидаты по ключевым словам. Печатает JSON-массив
+`{name, path, summary, area, sensitivity, score}` (в stdout), код всегда `0`.
+- Токенизация: фраза в нижний регистр, разбивка по всему, что не буква и не цифра (кириллица поддерживается).
+- Оценка (`score`): сколько токенов фразы встречаются **подстрокой** в тексте `summary + keywords + tags`.
+  Ноль — заметка пропускается. Сортировка: score по убыванию, затем имя по убыванию (свежие выше).
+- По умолчанию `--max-results 3`. Обходит все каталоги верхнего уровня и все `.md`, кроме `MOC.md`.
+- `--into` — **унаследованный** фильтр приватности (`Schema.canCopy`): пропускает области более защищённые, чем
+  указанный уровень. Скилы им больше не пользуются: все области доступны агентам. Флаг остаётся для
+  совместимости и покрыт тестами.
+- Читать полную заметку после выбора кандидата должен агент (скил `vspomni`), а не CLI.
+
+```bash
+brain recall /brain "сервис авторизации" --max-results 5
+```
+
+### `brain validate <файл>`
+
+**Для чего:** проверить один манифест `.brain.yml` или одну заметку `.md`. Каталог не принимает (код `1`).
+- Манифест (файл называется `.brain.yml`, парсится целиком как YAML): нужны `schema_version: 1`, `area`,
+  допустимая `sensitivity`.
+- Заметка (парсится только шапка между `---`, иначе горизонтальные линии `---` в теле ломали бы разбор): нужны
+  `schema_version: 1`, `date`, `summary`.
+- Печатает по строке на ошибку; `0` если ошибок нет.
+
+```bash
+brain validate /brain/work/.brain.yml
+brain validate /brain/work/2026-05-31_auth-service.md
+```
+
+### Что в коде есть, но командой не стало
+
+- `Migrate` (`needsMigration`, `migrateNote`) — миграция шапки на текущую версию схемы. Покрыта тестами, в
+  `Cli` не подключена.
+- Планируются: `brain connect` / `brain doctor` (этап 3) и `brain mcp` (этапы 4–5). Ни одной из них пока нет.
+
+## 4. Форматы данных
+
+Единый источник — каталог `conventions/`; здесь краткая сводка.
+
+| Объект | Правила |
+|:---|:---|
+| Манифест `.brain.yml` | `schema_version`, `area`, `description`, `layout`, `index` (по умолчанию `MOC.md`), `sensitivity`, `keywords` |
+| Заметка | имя `YYYY-MM-DD_тема-в-kebab-case.md`; шапка: `schema_version`, `date`, `tags`, `keywords`, `related`, `summary`; тело: заголовок с эмодзи, блок TL;DR, разделы 🎯 📖 📌 🔗 |
+| Индекс `MOC.md` | производные данные; только `brain index` |
+| Карточка worklog | шаблон `/brain/templates/worklog-card.md` (в vault); значения, содержащие `:` или голое `-`, берём в кавычки, иначе YAML ломает `brain index` |
+
+## 5. Образ и запуск
+
+**Сборка** (двухэтапная): `maven:3.9-eclipse-temurin-21` собирает `brain-tools.jar`; итоговый образ —
+`node:22-slim` с привитой JRE 21, Claude Code (npm), `git`, `gh`, `glab`, `ssh`, `rsync`, `python3`.
+
+**Entrypoint** (`docker-entrypoint.sh`) при каждом старте:
+1. для каждой пары `имя:sensitivity` из `BRAIN_AREAS` создаёт область, если нет `.brain.yml`;
+2. копирует `CLAUDE.md` и собственные скилы из `/opt/brain/claude/` в `/root/.claude` (потому что bind-mount
+   `~/brain-claude` скрывает то, что скопировал Dockerfile); чужие скилы не трогает;
+3. проверяет плагин superpowers, при отсутствии ставит;
+4. `exec claude "$@"`.
+
+**Переменные окружения:**
+
+| Переменная | Значение |
+|:---|:---|
+| `BRAIN_AREAS` | пары `имя:sensitivity` через пробел; по умолчанию `profile:personal work:confidential live:personal education:personal` |
+| `BRAIN_MACHINE` | короткое имя машины для карточек worklog (`corp-mac`, `home-mac`); пусто — агент спрашивает |
+| `BRAIN_JAR` | путь к jar для `bin/brain`; по умолчанию `/opt/brain/brain-tools.jar` |
+| `BRAIN_VAULT` | корень vault для хука; по умолчанию `/brain` |
+| `CLAUDE_CONFIG_DIR` | `/root/.claude`: глобальный конфиг Claude внутри монтирования |
+| `CLAUDE_CODE_OAUTH_TOKEN` | токен подписки для запуска без браузера (необязательно) |
+
+**Монтирования** (`docker-compose.yml`): `~/brain` → `/brain`; `~/IdeaProjects` → `/work/`;
+`~/PycharmProjects/` → `/work/kandi`; `~/.ssh` → `/root/.ssh` только для чтения; `~/brain-claude` →
+`/root/.claude`. Хост вне этих путей контейнеру не виден. Изменить набор путей можно только правкой
+`docker-compose.yml` и пересозданием контейнера, из самого контейнера этого сделать нельзя.
+
+**Что вступает в силу только после пересборки образа:** `CLAUDE.md`, скилы, хуки, `managed-settings.json`,
+`conventions/`, `templates/`, код CLI. Править живую копию в контейнере можно для быстрой проверки, но
+источником правды остаётся репозиторий; после правки живой копии сделайте `diff` с репозиторием.
+
+## 6. Как расширять
+
+### Новый скил
+1. `skills/<имя>/SKILL.md` с шапкой `name:` и `description:` (по описанию Claude решает, когда его
+   вызывать: пишите «Use when…»).
+2. Если скил вызывает новую команду `brain`, добавьте её в `permissions.allow` в `claude/settings.json`.
+3. Пересоберите образ; entrypoint скопирует скил в `/root/.claude/skills/`.
+
+### Новый хук
+Скрипт в `hooks/`, регистрация в `claude/managed-settings.json`, установка в `/opt/brain/hooks/` уже есть в
+`Dockerfile` (копирует каталог целиком).
+
+### Новая команда CLI
+1. Метод `cmdXxx(String[] rest, PrintStream out)` в `Cli.java` и ветка в `switch` внутри `run`.
+2. Логика в отдельном классе с публичным статическим методом (по образцу `Index`, `Recall`): `Cli` только
+   разбирает аргументы и печатает.
+3. Тест в `src/test/java/brain/` и, если команда доступна агенту, шаг в `test/e2e.sh`.
+4. Разрешение в `claude/settings.json` (`Bash(brain xxx:*)`) и описание в этом руководстве.
+
+### Новый тип заметки или поле шапки
+Правьте `templates/note.md`, `conventions/note-format.md`, `Schema.validateNote` и тесты вместе. При смене
+версии схемы повышайте `Schema.CURRENT_SCHEMA_VERSION` и дополняйте `Migrate`.
+
+## 7. Тесты и CI
+
+| Что | Команда | Где |
+|:---|:---|:---|
+| Unit-тесты (JUnit 5) | `mvn -B test` | JDK 21 |
+| Сборка jar | `mvn -B -q -DskipTests package` | создаёт `target/brain-tools.jar` |
+| Сквозной тест CLI | `bash test/e2e.sh` | временный vault, без Docker и Claude; проверяет init, index, recall (в том числе кириллицу и `--into`), validate |
+| Сценарии синхронизации | `test/sync-test.sh` | **хост с `rclone`**; по умолчанию две локальные папки как «Mac» и локальный «хаб». `BRAIN_TEST_HUB=remote:folder` гоняет те же сценарии на настоящем облаке (папка удаляется) |
+
+CI (`.github/workflows/ci.yml`) на push в `main`, теги `v*` и PR в `main`: unit-тесты → сборка jar → e2e.
+Тесты синхронизации в CI не входят (нужен `rclone` и, для реального хаба, облако): запускайте их вручную перед
+изменением `sync/`.
+
+## 8. Синхронизация (`sync/`)
+
+Полное описание и порядок подключения нового Mac: [../sync/README.md](../sync/README.md). Здесь только
+справка по командам.
+
+| Команда | Для чего |
+|:---|:---|
+| `sync/brain-sync.sh` | один цикл `rclone bisync`; при успехе пишет `~/brain/.sync-status` (`<время> ok`), при ошибке печатает хвост лога и возвращает код `rclone` |
+| `sync/brain-sync.sh --resync` | **только человек**: первый цикл или после смены `filters.txt`; сеет маркер `RCLONE_TEST` с обеих сторон и объединяет деревья |
+| `sync/brain-sync.sh --dry-run` | то же без изменений; флаги независимы (`--resync --dry-run` — разрешённая пара) |
+| `sync/install-launchd.sh` | ставит LaunchAgent `com.brain.sync` (каждые 900 с и при входе) |
+| `sync/uninstall-launchd.sh` | снимает расписание |
+| `sync/probe-remote.sh <remote:папка>` | показывает, умеет ли хранилище modtime и хэши (во временной папке) |
+
+Переменные раннера: `BRAIN_REMOTE` (обязательно, например `brainhub:brain`), `BRAIN_ROOT`, `BRAIN_SYNC_COMPARE`
+(`size,modtime`), `BRAIN_SYNC_EXTRA`, `BRAIN_SYNC_MAX_DELETE` (процент числа файлов, по умолчанию 25),
+`BRAIN_SYNC_STATE` (`~/.cache/brain-sync`), `BRAIN_SYNC_FILTERS`, `RCLONE`.
+
+Инварианты, которые нельзя ломать:
+- всегда `--checkers 2 --transfers 2 --tpslimit 2`: без них Mail.ru включает антибот и блокирует час;
+- `--check-access` и маркер `RCLONE_TEST`: обычный запуск обязан упасть, если маркера нет (подключена не та или
+  пустая папка);
+- `--local-unicode-normalization`: Mail.ru отвергает раздельные Unicode-символы в именах;
+- `--backup-dir1/2`: всё перезаписанное и удалённое уходит в корзины, а не пропадает;
+- `.sync-status` локальный и в хаб не попадает (он в `filters.txt`);
+- смена `filters.txt` требует `--resync` на каждой машине по очереди (раннер хранит хэш фильтров и откажется
+  работать).
+
+## 9. Рабочий процесс над репозиторием
+
+Это правила из `agent/AGENTS.md` (vault); `CLAUDE.md` в репозитории держит минимум на случай, если vault не
+смонтирован.
+
+- **Ветки (GitFlow):** `feature/<KEY-n>` от `develop`, обратно в `develop` без fast-forward. Создавать:
+  `git switch --no-track -c feature/<имя> <старт>`; upstream ставится первым `git push -u origin <ветка>`. В
+  `main` и `develop` напрямую не коммитят. (Сейчас `develop` отстаёт от `main`, пока `sync/` не слит в
+  `develop`: проверяйте `git branch -vv` перед тем, как выбирать базу.)
+- **Коммиты:** Conventional Commits, `<type>(<scope>): <summary>` на английском, повелительное наклонение,
+  без точки; scope — идентификатор задачи или имя ветки. Без trailer'ов об авторстве и упоминаний ИИ. Автор — как
+  в истории (`git log -5 --format='%an <%ae>'`); в контейнере без `user.email` передавайте
+  `git -c user.name=… -c user.email=… commit`, глобальный конфиг не меняйте.
+- **Без вашего OK ничего не коммитим, не пушим и не открываем MR/PR.** Перед коммитом проверяйте
+  `git branch --show-current`.
+- **MR/PR** содержит три секции: *What was done*, *Affected endpoints* (или `N/A`), *Test plan* (шаги,
+  которые ревьюер выполнит с нуля; «тесты прогнаны» не считается проверкой).
+- **Большая многошаговая фича** начинается с плана в `.claude/.plans/YYYY-MM-DD-<фича>.md` (не в
+  `docs/superpowers/plans/` и не в `src/`).
+- **Правила агента** правятся только в `CLAUDE.md` репозитория. Живая копия `/root/.claude/CLAUDE.md` создаётся
+  при сборке и каждом старте; если правили её напрямую, продублируйте правку в репозиторий и сравните
+  `diff`.
+- **Не выносить наружу:** содержимое областей `work` и `confidential` не попадает в публичные репозитории,
+  описания MR и внешние сервисы без OK. Это относится и к документации в этом репозитории.
+
+## 10. Известные ограничения
+
+- Поиск ключевой (подстрока в `summary`, `keywords`, `tags`): синонимов и опечаток не понимает. Качество
+  зависит от `keywords` в шапке.
+- `brain index` плоский и не знает границ областей: запущенный на каталоге выше области, он смешал бы заметки
+  разных областей (поэтому CLI отказывает без `.brain.yml`). Индекс каждой подпапки строится отдельным вызовом.
+- `brain init` перезаписывает существующий манифест; защита стоит только в entrypoint.
+- `--into` и `Schema.canCopy` — наследие модели с границами приватности, которую заменило «все области
+  доступны». Не опирайтесь на них в новом коде.
+- `--max-delete` в синхронизации считает файлы, а не байты.
+- `README.md` и `README.ru.md` описывают базовый запуск и CLI и не описывают синхронизацию, worklog и общие
+  правила агентов; полная картина — в этих двух руководствах.
