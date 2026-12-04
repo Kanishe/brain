@@ -85,6 +85,65 @@ router, or WebDAV with `--download-hash`); see the design note `infra/portable-b
 Never run `--resync` on its own initiative: it is an explicit human step, and it is needed again only if
 `filters.txt` changes (bisync stores its hash in `filters.txt.md5`, which is git-ignored).
 
+## Checking that it works
+
+```sh
+launchctl print gui/$(id -u)/com.brain.sync | grep -E 'state =|last exit'   # last exit code = 0
+cat ~/brain/.sync-status                                                    # <time> ok, newer than 15 minutes
+rclone size brainhub:<folder>; du -sh ~/brain                               # close to each other
+```
+
+- `state = running` right after install is the first cycle (about a minute); wait and ask again.
+- `du` counts disk blocks and the hub does not hold files excluded by `filters.txt`, so a few percent of
+  difference is normal; a difference of tens of percent is not.
+- Two logs: `~/.cache/brain-sync/sync.log` is the full rclone output (appended on every run);
+  `~/Library/Logs/brain-sync.log` gets only the tail of a failed run, so an empty file means success.
+- Stale `.sync-status` (older than a day) means this Mac is not syncing; agents warn about it before trusting notes.
+
+## Deleting and moving files between machines
+
+`bisync` passes a deletion on only when it has a listing from the previous run, which every Mac gets after its
+own `--resync`. To delete something on purpose:
+
+1. Delete it in one place (a Mac or the hub) and let one cycle carry the deletion to the hub
+   (`sync/brain-sync.sh`, or wait up to 15 minutes).
+2. Only then let the other machines sync. A machine that has no listing yet (before its first `--resync`) treats
+   the leftover copy as a new file and uploads it back.
+3. A deleted file is not lost: the hub keeps it in `<folder>-trash/<timestamp>/` and the Mac that applied the deletion
+   keeps it in `~/.cache/brain-sync/backup/<timestamp>/`. To restore:
+   `rclone lsf -R brainhub:<folder>-trash | grep <name>`, then `rclone copy brainhub:<folder>-trash/<timestamp>/<path> <target dir>`.
+
+Deleting large files in the Mail.ru web interface works the same way, but `--max-delete` does not stop it
+(see Known limits).
+
+## Changing `filters.txt`
+
+bisync stores a hash of the filters (`filters.txt.md5` in its work directory) and refuses to run when the file
+changed (`test/sync-test.sh`: `filters-changed`). This is deliberate: files that newly fall inside or outside the
+filters would otherwise be read as deletions or new files. Order:
+
+1. `sync/uninstall-launchd.sh` on every Mac.
+2. Edit and commit `filters.txt`, pull it on every Mac.
+3. `sync/brain-sync.sh --resync` on the first Mac, then the same on the second one, one at a time (the second
+   run merges); look at `--resync --dry-run` first on each.
+4. `sync/install-launchd.sh` on every Mac.
+
+Candidates that sync today but are machine state and probably should not: `.idea/` (IDE state such as
+`workspace.xml`) and other editor folders inside areas. Nothing is filtered for them yet.
+
+## Cleaning up
+
+Nothing is removed automatically; check these now and then:
+
+- `~/brain-backup-<date>` made at cutover: keep a week after the last `--resync`, then remove.
+- `~/.cache/brain-sync/backup/<timestamp>/`: copies of files that a cycle overwrote or deleted on this Mac.
+  Remove old ones: `find ~/.cache/brain-sync/backup -mindepth 1 -maxdepth 1 -mtime +30 -exec rm -rf {} +`.
+- `<folder>-trash/<timestamp>/` on the hub: same for the cloud. List with `rclone lsf brainhub:<folder>-trash --dirs-only`,
+  remove a stamp with `rclone purge brainhub:<folder>-trash/<timestamp>`. Check `rclone size brainhub:<folder>-trash` first:
+  it counts against the cloud quota.
+- Leftovers of tests and probes in the cloud root (`rclone lsd brainhub:`): remove with `rclone purge brainhub:<name>`.
+- Temporary copies of `rclone.conf` (`~/brainhub.conf`, in `Downloads`): delete after the transfer.
+
 ## Rollback
 
 `sync/uninstall-launchd.sh`, restore `~/brain-backup-<date>`, turn Remotely Save auto-run back on. The hub keeps
