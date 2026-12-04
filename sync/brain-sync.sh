@@ -48,7 +48,8 @@ set -- bisync "$BRAIN_ROOT" "$remote" \
   --backup-dir1 "$STATE/backup/$stamp" \
   --backup-dir2 "$remote-trash/$stamp" \
   --create-empty-src-dirs \
-  --local-unicode-normalization $EXTRA
+  --local-unicode-normalization \
+  --checkers 2 --transfers 2 --tpslimit 2 $EXTRA
 if [ "$resync" = 1 ]; then set -- "$@" --resync; fi
 if [ "$dry" = 1 ]; then set -- "$@" --dry-run; fi
 
