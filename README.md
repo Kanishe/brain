@@ -5,6 +5,10 @@ lives on the host mount `/brain` and you sync it yourself (git/cloud).
 
 > 🇷🇺 Описание на русском — [README.ru.md](README.ru.md)
 
+Guides (in Russian): [user guide](docs/USER-GUIDE.md) — daily use, skills, worklog, syncing devices;
+[developer guide](docs/DEVELOPER-GUIDE.md) — architecture, every `brain` command, image, tests, workflow.
+Syncing the vault between Macs: [sync/README.md](sync/README.md).
+
 ## Run
 
     docker run -it -v ~/brain:/brain portable-brain
