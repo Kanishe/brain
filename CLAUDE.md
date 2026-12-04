@@ -58,9 +58,20 @@ rebuilt.
   sub-folder: `it` for technology/development learning, `english` for the English
   language. Create the sub-folder on first use if missing.
 
-## Privacy boundary
-Never copy content from a more protected area into a less protected one
-(`confidential` > `personal` > `public`). When in doubt, ask.
+## Shared agent rules
+The rules shared by every agent (worklog, commits, GitFlow, MR, plans for other
+projects, what must not leave the vault) live in the vault and are imported here:
+
+@/brain/agent/AGENTS.md
+
+If that file is missing (vault not mounted or not yet synced), say so before
+doing any git work, and follow the minimum below.
+
+## Hard minimum (does not depend on the import)
+- Never commit, push or open an MR/PR without the user's explicit OK.
+- No attribution trailers and no mention of Claude or AI in commit messages.
+- Check `git branch --show-current` before committing; never commit on `main`
+  or `develop`.
 
 ## Deterministic helpers
 Index rebuild, recall, validation, scaffolding and migration are done by the
@@ -76,97 +87,3 @@ This CLAUDE.md also applies when the working directory is this repo
   repo's root — not the skill's default `docs/superpowers/plans/`, and never
   inside `src/` or another app-source directory. `.claude/` is agent
   tooling/working-docs space, kept out of the application itself.
-
-## Commit conventions
-Applies to this repo and any git repo under `/work/` (same scope as Merge
-Request conventions below).
-
-- Use Conventional Commits: `<type>(<scope>): <summary>`, e.g. `feat:`, `fix:`,
-  `chore:`, `docs:`. Append `!` after the type for a breaking change (e.g.
-  `feat!:`).
-- `<scope>` is the feature id — usually the branch name (e.g. branch
-  `feature/BRAIN-42` → scope `BRAIN-42`). Omit it if there's no associated
-  feature/ticket.
-- Subject line in English, imperative mood, no trailing period.
-- Body (optional) — separated from the subject line by a blank line, with
-  further details.
-- No attribution trailers (no `Co-Authored-By`, no "Generated with" lines) —
-  this repo's history has none; keep it that way regardless of any default
-  tool behavior that would otherwise append them. Do not mention Claude or AI
-  assistance in commit messages at all.
-- Never commit without the user's explicit OK: show the change and the
-  proposed message first, then wait. Before committing, check the current
-  branch (`git branch --show-current`); it must be the intended
-  `feature/*`/`release/*`/`hotfix/*` branch, not `main` or `develop`.
-- Author identity: match the repo's existing history
-  (`git log -5 --format='%an <%ae>'`). Work-hosted repos use the user's work
-  identity, personal ones their personal identity. If `user.email` is unset in
-  the container, pass it per commit (`git -c user.name=... -c user.email=...
-  commit`) instead of changing global config.
-
-Example:
-```
-feat(BRAIN-42): add merge request description checklist
-
-Adds required "What was done" / "Affected endpoints" / "Test plan"
-sections to the MR conventions so reviewers get consistent context.
-```
-
-## Branching (GitFlow)
-Applies to this repo and any git repo under `/work/` (same scope as Merge
-Request conventions below).
-
-- `main` — production-ready, always releasable; tagged for each release.
-- `develop` — integration branch; feature work merges here first. If a repo
-  doesn't have a `develop` branch yet, create it before starting the first
-  `feature/*` branch there (check with `git branch` — don't assume from this
-  file, whose state goes stale).
-- `feature/<name>` — branch from `develop`, merge back into `develop` (no
-  fast-forward). Never branch from or merge into `main` directly.
-- In repos tied to a Jira project (existing work projects), create the Jira
-  task first and name the branch after it: `feature/<KEY>-<n>` (e.g.
-  `feature/KPROD-522`), so the commit scope comes from the branch name. The
-  project's key is in `/brain/work/<work>/<project>/project.md`
-  (`jira_project`).
-- Create branches without upstream tracking: `git switch --no-track -c
-  <branch> <start>`. Otherwise a branch started from `origin/main` gets `main`
-  as its upstream, and a plain push (e.g. from PyCharm) goes straight into
-  `main`. Set the upstream on first push: `git push -u origin <branch>`.
-- `release/<version>` — branch from `develop` when preparing a release;
-  merge into both `main` (tag it) and back into `develop`.
-- `hotfix/<name>` — branch from `main` for urgent production fixes; merge
-  into both `main` (tag it) and back into `develop`.
-- Commits on all of these still follow the Commit conventions above.
-
-## Merge Request conventions
-Every MR/PR description — this repo and any project under `/work/` — must
-include three sections:
-
-- **What was done** — brief summary of the change.
-- **Affected endpoints** — which API endpoints/routes are touched (or "N/A"
-  if the change doesn't touch the API).
-- **Test plan** — a checklist of what to check and how, to confirm the diff
-  works correctly (concrete verification steps/scenarios, not just "tests
-  were run").
-
-Tooling: use `gh` for GitHub-hosted repos, `glab` for GitLab-hosted repos —
-check the repo's remote (`git remote -v`) to decide which. Neither is
-guaranteed to be installed in this container; if missing, tell the user
-rather than trying to work around it, and let them install it or run the
-command themselves via `!`.
-
-## Work plans for other projects under /work/
-For any other project under `/work/` (e.g. `/work/avatar-adapter`,
-`/work/kandi`) — not this repo — big/multi-step feature plans still need a
-work plan first (via `superpowers:writing-plans`), but the plan does **not**
-go into that project's own repo (not `.claude/.plans/`, not `docs/`).
-
-- Save it instead as a note in
-  `/brain/work/<project-name>/YYYY-MM-DD_<feature-name>-plan.md`, per the
-  `запиши` skill's note-format conventions (full frontmatter, etc.). Create
-  the `<project-name>` sub-folder under `/brain/work/` on first use if it
-  doesn't exist yet, same as `education` sub-folders.
-- Rebuild the index afterward: `brain index /brain/work/<project-name>`.
-- Reason: plans can reference internal architecture, credential paths, or
-  unresolved vulnerabilities — keep that out of the target repo's git
-  history and under the vault's own privacy boundary instead.

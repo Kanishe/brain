@@ -32,6 +32,9 @@ services:
       # the mount above: it was reset on every container recreation. With
       # CLAUDE_CONFIG_DIR it lives at /root/.claude/.claude.json, inside it.
       CLAUDE_CONFIG_DIR: /root/.claude
+      # Short machine name written into worklog cards (corp-mac, home-mac).
+      # Set BRAIN_MACHINE in the host shell or in .env; empty means the agent asks.
+      BRAIN_MACHINE: ${BRAIN_MACHINE:-}
     #   # override the default bootstrap areas if needed
     #   BRAIN_AREAS: "work:confidential live:personal education:personal"
     #   # headless auth instead of interactive /login (subscription token, not an API key)

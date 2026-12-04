@@ -1,0 +1,9 @@
+- /_remotely-save-metadata-on-remote.json
+- /.obsidian/workspace.json
+- /.obsidian/workspace-mobile.json
+- /.obsidian/cache
+- /.obsidian/plugins/remotely-save/**
+- /.claude/**
+- /.sync-status
+- .DS_Store
+- *.tmp
