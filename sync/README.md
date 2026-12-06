@@ -9,11 +9,12 @@ The phone keeps using Remotely Save against the same folder. Runs on the host Ma
 | `filters.txt` | what never syncs (machine-local files, Remotely Save metadata and settings, caches) |
 | `install-launchd.sh` / `uninstall-launchd.sh` | LaunchAgent `com.brain.sync`, every 15 minutes |
 | `probe-remote.sh <remote:path>` | checks what a remote can do (modtime, hashes) in a throwaway folder |
+| `install-cron.sh` / `uninstall-cron.sh` | the same on Linux: one marked crontab block, every 15 minutes at minutes 7, 22, 37, 52, `flock` against overlapping runs (tested by `../test/cron-install-test.sh`) |
 | `../test/sync-test.sh` | scenario tests; `BRAIN_TEST_HUB=remote:folder` runs them against a real remote |
 
 Environment: `BRAIN_REMOTE` (required, `brainhub:<folder>`), `BRAIN_ROOT` (default `~/brain`),
 `BRAIN_SYNC_COMPARE` (default `size,modtime`), `BRAIN_SYNC_EXTRA`, `BRAIN_SYNC_MAX_DELETE` (percent,
-default 25), `BRAIN_SYNC_STATE` (default `~/.cache/brain-sync`), `RCLONE_PASSWORD_COMMAND` (optional).
+default 25), `BRAIN_SYNC_STATE` (default `~/.cache/brain-sync`), `BRAIN_SYNC_CHOWN` (optional `uid:gid` the vault is chowned to after every real run), `RCLONE_PASSWORD_COMMAND` (optional).
 
 ## Why the `mailru` backend, not `webdav`
 
@@ -84,6 +85,40 @@ router, or WebDAV with `--download-hash`); see the design note `infra/portable-b
 
 Never run `--resync` on its own initiative: it is an explicit human step, and it is needed again only if
 `filters.txt` changes (bisync stores its hash in `filters.txt.md5`, which is git-ignored).
+
+## Linux server (the VPS with Hermes)
+
+The same script runs on Linux; only the scheduler differs (`install-cron.sh` instead of launchd). The server is
+one more client of the hub, so the throttling, filters and deletion rules above apply unchanged.
+
+1. **rclone >= 1.66.** The `apt` package is too old for the bisync conflict flags. Install the official build:
+   `curl -fsSL https://rclone.org/install.sh | sudo bash`, then `rclone version`.
+2. **Scripts.** Only `sync/` is needed: `git clone <the brain repository> ~/brain-tools`.
+3. **The hub remote.** Copy the `[brainhub]` section from a Mac as in Cutover step 3 (over `scp`, never through
+   chat or mail), `chmod 600 ~/.config/rclone/rclone.conf`, check `rclone lsd brainhub:`.
+4. **Where the vault lives.** If Hermes runs in Docker, put the vault inside a folder the container already
+   mounts, for example `/root/.hermes/brain` (the container sees it as `/opt/data/brain`), so no compose change
+   is needed. Keep `rclone.conf` out of that folder: the agent can read everything the container mounts, so the
+   app password stays in `/root/.config/rclone/` (mode 600), readable by root only.
+   The agent inside the container runs as another uid (`ls -ldn /root/.hermes` shows it, here `10000`), while
+   rclone runs as root and would create root-owned files the agent cannot write. Set
+   `BRAIN_SYNC_CHOWN=10000:10000` (the uid:gid from that `ls`) for the next two steps.
+5. **Seed.** The vault folder must exist and is empty, so the first run downloads the hub:
+   `export BRAIN_REMOTE=brainhub:<folder> BRAIN_ROOT=/root/.hermes/brain BRAIN_SYNC_CHOWN=10000:10000`,
+   `mkdir -p "$BRAIN_ROOT"`, then
+   `~/brain-tools/sync/brain-sync.sh --resync --dry-run`, read `~/.cache/brain-sync/sync.log`, then `--resync`
+   (5-10 minutes).
+6. **Schedule.** `~/brain-tools/sync/install-cron.sh` (same environment variables). It runs at minutes
+   7, 22, 37, 52 so the server does not run in step with the Macs, and `flock` stops overlapping runs.
+   Remove it with `sync/uninstall-cron.sh`.
+7. **Check.** `cat /root/.hermes/brain/.sync-status` (time and `ok`), `crontab -l` (block `brain-sync`),
+   `tail ~/.cache/brain-sync/cron.log` (empty means success), `ls -ln /root/.hermes/brain | head -3` (owner is
+   the agent's uid).
+
+Hermes reads the shared rules from `agent/AGENTS.md` of the vault. Link it with a **relative** symlink, so it
+resolves both on the host and inside the container: `ln -s brain/agent/AGENTS.md /root/.hermes/AGENTS.md`
+(inside the container it is `/opt/data/AGENTS.md -> brain/agent/AGENTS.md`). An absolute target such as
+`/root/.hermes/brain/...` would be dangling inside the container.
 
 ## Checking that it works
 

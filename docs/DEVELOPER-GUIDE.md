@@ -48,8 +48,8 @@
 | `CLAUDE.md` | инструкции агента (адаптер): окружение, ядро правил, импорт `@/brain/agent/AGENTS.md` |
 | `Dockerfile`, `docker-compose.yml`, `docker-entrypoint.sh` | образ и запуск |
 | `npx-skills.txt` | сторонние скилы, ставятся на этапе сборки образа |
-| `sync/` | синхронизация vault: `brain-sync.sh`, `filters.txt`, `install-launchd.sh`, `uninstall-launchd.sh`, `probe-remote.sh`, [README](../sync/README.md) |
-| `test/e2e.sh`, `test/sync-test.sh` | сквозная проверка CLI и сценарные тесты синхронизации |
+| `sync/` | синхронизация vault: `brain-sync.sh`, `filters.txt`, `install-launchd.sh`, `uninstall-launchd.sh`, `install-cron.sh`, `uninstall-cron.sh`, `probe-remote.sh`, [README](../sync/README.md) |
+| `test/e2e.sh`, `test/sync-test.sh`, `test/cron-install-test.sh`, `test/sync-chown-test.sh` | сквозная проверка CLI и сценарные тесты синхронизации |
 | `.github/workflows/ci.yml` | CI: unit-тесты, сборка jar, e2e |
 | `.claude/.plans/` | планы работ (не в `src/`; в `.gitignore` не входит, но каталог неотслеживаемый) |
 
@@ -236,6 +236,7 @@ brain validate /brain/work/2026-05-31_auth-service.md
 | Unit-тесты (JUnit 5) | `mvn -B test` | JDK 21 |
 | Сборка jar | `mvn -B -q -DskipTests package` | создаёт `target/brain-tools.jar` |
 | Сквозной тест CLI | `bash test/e2e.sh` | временный vault, без Docker и Claude; проверяет init, index, recall (в том числе кириллицу и `--into`), validate |
+| Установщик cron, `BRAIN_SYNC_CHOWN` | `test/cron-install-test.sh`, `test/sync-chown-test.sh` | любая Linux/macOS: подставные `crontab`, `rclone` и `chown`; 13 и 6 проверок |
 | Сценарии синхронизации | `test/sync-test.sh` | **хост с `rclone`**; по умолчанию две локальные папки как «Mac» и локальный «хаб». `BRAIN_TEST_HUB=remote:folder` гоняет те же сценарии на настоящем облаке (папка удаляется) |
 
 CI (`.github/workflows/ci.yml`) на push в `main`, теги `v*` и PR в `main`: unit-тесты → сборка jar → e2e.
@@ -254,11 +255,14 @@ CI (`.github/workflows/ci.yml`) на push в `main`, теги `v*` и PR в `mai
 | `sync/brain-sync.sh --dry-run` | то же без изменений; флаги независимы (`--resync --dry-run` — разрешённая пара) |
 | `sync/install-launchd.sh` | ставит LaunchAgent `com.brain.sync` (каждые 900 с и при входе) |
 | `sync/uninstall-launchd.sh` | снимает расписание |
+| `sync/install-cron.sh` | то же на Linux (сервер): блок в `crontab` в минуты 7, 22, 37, 52, `flock` против наложения запусков; `--print` только показывает блок |
+| `sync/uninstall-cron.sh` | убирает этот блок, остальные строки `crontab` не трогает |
 | `sync/probe-remote.sh <remote:папка>` | показывает, умеет ли хранилище modtime и хэши (во временной папке) |
 
 Переменные раннера: `BRAIN_REMOTE` (обязательно, например `brainhub:brain`), `BRAIN_ROOT`, `BRAIN_SYNC_COMPARE`
 (`size,modtime`), `BRAIN_SYNC_EXTRA`, `BRAIN_SYNC_MAX_DELETE` (процент числа файлов, по умолчанию 25),
-`BRAIN_SYNC_STATE` (`~/.cache/brain-sync`), `BRAIN_SYNC_FILTERS`, `RCLONE`.
+`BRAIN_SYNC_STATE` (`~/.cache/brain-sync`), `BRAIN_SYNC_FILTERS`, `BRAIN_SYNC_CHOWN` (`uid:gid`, нужен, когда
+rclone работает от root, а агент читает vault от другого uid, как Hermes в Docker), `RCLONE`.
 
 Инварианты, которые нельзя ломать:
 - всегда `--checkers 2 --transfers 2 --tpslimit 2`: без них Mail.ru включает антибот и блокирует час;

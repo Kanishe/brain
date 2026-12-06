@@ -109,8 +109,34 @@ Obsidian: `worklog/in-progress.base`.
 
 ## 6. Несколько устройств: синхронизация
 
-Mac-ы синхронизируются сами каждые 15 минут (`launchd` + `rclone bisync`), телефон — через плагин Remotely
+Mac-ы синхронизируются сами каждые 15 минут (`launchd` + `rclone bisync`), сервер с Hermes (VPS) так же через
+`cron`, телефон — через плагин Remotely
 Save в Obsidian, на ту же папку в облаке.
+
+### Подключение vault к Obsidian
+
+Obsidian ничего не импортирует: vault — обычная папка `~/brain`, Obsidian её просто открывает.
+
+**На Mac:**
+1. Obsidian → «Open folder as vault» → выберите именно `~/brain` (не копию и не подпапку).
+2. Settings → Community plugins: в vault используются `remotely-save`, `obsidian-tasks-plugin`, `calendar`,
+   `obsidian-minimal-settings` и `show-hidden-files` (последний нужен, чтобы видеть `.brain.yml`: Obsidian
+   прячет файлы с точкой). Сами плагины лежат в `.obsidian/plugins` и синхронизируются; настройки
+   Remotely Save и `workspace*.json` фильтры исключают, у каждого устройства они свои.
+3. В настройках Remotely Save на Mac выключите «Run sync automatically every» и «Sync on start»: на Mac
+   синхронизирует `rclone`, два синка на одной папке опасны.
+4. Не входите в Obsidian Sync (платный сервис Obsidian): это третий синк на той же папке.
+5. Задачи в работе: откройте `worklog/in-progress.base` (нужен Obsidian со встроенными Bases, 1.9 и новее).
+
+**На телефоне:** создайте vault, поставьте Remotely Save и повторите параметры с работающего устройства
+(Remote Base Dir — та же папка облака, значения берите из настроек Remotely Save там, где оно уже работает;
+пароль не пересылайте через чат). Синхронизация идёт при старте Obsidian.
+
+**Проверка:** создайте на Mac заметку, через 15 минут она появится на другом Mac; заметка, созданная на
+телефоне, дойдёт до Mac после следующего цикла. `*.conflict*` и дубликатов `(2)` быть не должно.
+
+**Новая машина или сервер:** сначала подключение синхронизации (`sync/README.md`: «Cutover» для Mac,
+«Linux server» для VPS), затем, если там нужен Obsidian, его открытие на папке `~/brain` по шагам выше.
 
 Что надо знать:
 - Время последней успешной синхронизации: `cat ~/brain/.sync-status`. Старше суток — синхронизация не
@@ -123,7 +149,7 @@ Save в Obsidian, на ту же папку в облаке.
 - Удалённое не пропадает: облако держит его в папке `<папка>-trash/`, а Mac — в
   `~/.cache/brain-sync/backup/`.
 
-Подробности, подключение нового Mac, смена фильтров и что делать при блокировке облака (`invalid character '<'`):
+Подробности, подключение нового Mac и сервера (раздел «Linux server»), смена фильтров и что делать при блокировке облака (`invalid character '<'`):
 [../sync/README.md](../sync/README.md).
 
 ## 7. Безопасность и границы
