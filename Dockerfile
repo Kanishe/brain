@@ -11,10 +11,13 @@ RUN mvn -B -q -DskipTests package
 FROM node:22-slim
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 
-# graft a JRE 21 from the Temurin image (the agent is Node; the tools are Java)
-COPY --from=eclipse-temurin:21-jre /opt/java/openjdk /opt/java/openjdk
+# graft JDK 21 and Maven from the build stage (the agent is Node; the tools are Java).
+# A full JDK plus Maven lets the agent run `mvn test` for the brain CLI inside the container.
+COPY --from=build /opt/java/openjdk /opt/java/openjdk
+COPY --from=build /usr/share/maven /usr/share/maven
 ENV JAVA_HOME=/opt/java/openjdk
-ENV PATH="$JAVA_HOME/bin:$PATH"
+ENV MAVEN_HOME=/usr/share/maven
+ENV PATH="$JAVA_HOME/bin:$MAVEN_HOME/bin:$PATH"
 
 # python3 + aiohttp: run Python unit tests of /work projects (e.g. avatar-5-0-worker-api)
 # from inside the container; GitHub-hosted Python builds (uv) are unreachable here.
@@ -45,6 +48,12 @@ RUN GLAB_TAG=$(curl -fsSL https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/re
 
 RUN npm install -g @anthropic-ai/claude-code@latest --include=optional --foreground-scripts \
  && claude --version
+
+# warm the local Maven repository (compile and test dependencies) so the first
+# `mvn test` in the container does not download everything; the surefire test
+# provider may still be fetched on the first run (needs network)
+COPY pom.xml /tmp/warm/pom.xml
+RUN cd /tmp/warm && mvn -B -q dependency:go-offline && rm -rf /tmp/warm
 
 # brain CLI: fat jar + wrapper on PATH
 COPY --from=build /build/target/brain-tools.jar /opt/brain/brain-tools.jar

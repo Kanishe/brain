@@ -11,7 +11,8 @@ export BRAIN_JAR="$PWD/target/brain-tools.jar"
 CLI="$PWD/bin/brain"
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+H="$(mktemp -d)"
+trap 'rm -rf "$TMP" "$H"' EXIT
 
 "$CLI" init "$TMP/work" --area work --sensitivity confidential
 "$CLI" init "$TMP/live" --area live --sensitivity personal
@@ -87,5 +88,26 @@ if out="$("$CLI" validate "$TMP/work" 2>&1)"; then
   exit 1
 fi
 grep -q "is a directory" <<<"$out"
+
+# doctor and connect on a throwaway vault and home
+mkdir -p "$TMP/agent" && echo "# rules" > "$TMP/agent/AGENTS.md"
+"$CLI" connect codex --vault "$TMP" --home "$H" | grep -q '^CREATED '
+test -L "$H/.codex/AGENTS.md"
+"$CLI" connect codex --vault "$TMP" --home "$H" | grep -q '^UNCHANGED '
+"$CLI" doctor --vault "$TMP" --home "$H" | grep -q 'OK   adapter codex:'
+
+# connect must refuse to overwrite a different existing file
+mkdir -p "$H/.hermes" && echo "mine" > "$H/AGENTS.md"
+if "$CLI" connect hermes --vault "$TMP" --home "$H" >/dev/null; then
+  echo "CONNECT OVERWROTE A FILE" >&2
+  exit 1
+fi
+test "$(cat "$H/AGENTS.md")" = "mine"
+
+# a missing vault is a failed check, not a crash
+if "$CLI" doctor --vault "$TMP/missing" --home "$H" >/dev/null; then
+  echo "DOCTOR ACCEPTED A MISSING VAULT" >&2
+  exit 1
+fi
 
 echo "E2E OK"

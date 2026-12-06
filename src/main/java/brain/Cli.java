@@ -4,21 +4,24 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Command-line entry point: validate / index / recall / init. */
+/** Command-line entry point: init / index / recall / validate / doctor / connect. */
 public final class Cli {
   private static final String MANIFEST_NAME = ".brain.yml";
+  private static final String CONNECT_USAGE =
+      "usage: brain connect <codex|hermes|claude> [--vault PATH] [--home PATH]";
 
   private Cli() {}
 
   public static int run(String[] argv, PrintStream out) throws IOException {
     if (argv.length == 0) {
-      out.println("usage: brain <init|index|recall|validate> ...");
+      out.println("usage: brain <init|index|recall|validate|doctor|connect> ...");
       return 2;
     }
     String[] rest = Arrays.copyOfRange(argv, 1, argv.length);
@@ -27,6 +30,8 @@ public final class Cli {
       case "index" -> cmdIndex(rest, out);
       case "recall" -> cmdRecall(rest, out);
       case "validate" -> cmdValidate(rest, out);
+      case "doctor" -> cmdDoctor(rest, out);
+      case "connect" -> cmdConnect(rest, out);
       default -> {
         out.println("unknown command: " + argv[0]);
         yield 2;
@@ -122,6 +127,47 @@ public final class Cli {
       out.println(e);
     }
     return errors.isEmpty() ? 0 : 1;
+  }
+
+  private static int cmdDoctor(String[] rest, PrintStream out) {
+    Args a = parse(rest);
+    if (a.flags().containsValue(null)) {
+      out.println("a flag is missing its value; usage: brain doctor [--vault PATH] [--home PATH]");
+      return 2;
+    }
+    Path home = Machine.home(a.flags().get("home"));
+    Path vault = Machine.vault(a.flags().get("vault"), System.getenv("BRAIN_VAULT"), home);
+    try {
+      List<Doctor.Finding> findings =
+          Doctor.run(new Doctor.Context(home, vault, Instant.now(), Host.system()));
+      out.print(Doctor.format(findings));
+      return Doctor.hasFailures(findings) ? 1 : 0;
+    } catch (IOException e) {
+      out.println("FAIL doctor: " + e);
+      return 1;
+    }
+  }
+
+  private static int cmdConnect(String[] rest, PrintStream out) {
+    Args a = parse(rest);
+    if (a.positional().isEmpty() || a.flags().containsValue(null)) {
+      out.println(CONNECT_USAGE);
+      return 2;
+    }
+    Path home = Machine.home(a.flags().get("home"));
+    Path vault = Machine.vault(a.flags().get("vault"), System.getenv("BRAIN_VAULT"), home);
+    try {
+      Connect.Result r = Connect.connect(a.positional().get(0), home, vault);
+      out.println(r.outcome() + " " + r.message());
+      return r.outcome() == Connect.Outcome.REFUSED ? 1 : 0;
+    } catch (IllegalArgumentException e) {
+      out.println(e.getMessage());
+      out.println(CONNECT_USAGE);
+      return 2;
+    } catch (IOException e) {
+      out.println("FAIL connect: " + e);
+      return 1;
+    }
   }
 
   private static String toJson(List<Recall.Candidate> results) {

@@ -114,4 +114,74 @@ class CliTest {
     assertEquals(1, code);
     assertTrue(sink.toString(StandardCharsets.UTF_8).contains("is a directory"));
   }
+
+  private static Path rulesVault(Path root) throws Exception {
+    Path v = root.resolve("vault");
+    Files.createDirectories(v.resolve("agent"));
+    Files.writeString(v.resolve("agent/AGENTS.md"), "# rules\n");
+    Cli.run(new String[] {"init", v.resolve("work").toString(), "--area", "work"}, devnull());
+    return v;
+  }
+
+  @Test
+  void doctorReportsHealthyVaultWithExitZero(@TempDir Path root) throws Exception {
+    Path v = rulesVault(root);
+    Path home = Files.createDirectories(root.resolve("home"));
+    ByteArrayOutputStream sink = new ByteArrayOutputStream();
+    int code = Cli.run(new String[] {"doctor", "--vault", v.toString(), "--home", home.toString()},
+        printer(sink));
+    String out = sink.toString(StandardCharsets.UTF_8);
+    assertEquals(0, code, out);
+    assertTrue(out.contains("OK   vault: " + v), out);
+    assertTrue(out.contains("failures"), out);
+  }
+
+  @Test
+  void doctorExitsOneWhenTheVaultIsMissing(@TempDir Path root) throws Exception {
+    ByteArrayOutputStream sink = new ByteArrayOutputStream();
+    int code = Cli.run(new String[] {"doctor", "--vault", root.resolve("nope").toString(),
+        "--home", root.toString()}, printer(sink));
+    assertEquals(1, code);
+    assertTrue(sink.toString(StandardCharsets.UTF_8).contains("FAIL vault:"));
+  }
+
+  @Test
+  void connectCreatesTheLinkThenReportsUnchanged(@TempDir Path root) throws Exception {
+    Path v = rulesVault(root);
+    Path home = Files.createDirectories(root.resolve("home"));
+    String[] argv = {"connect", "codex", "--vault", v.toString(), "--home", home.toString()};
+    ByteArrayOutputStream first = new ByteArrayOutputStream();
+    assertEquals(0, Cli.run(argv, printer(first)));
+    assertTrue(first.toString(StandardCharsets.UTF_8).startsWith("CREATED "));
+    assertTrue(Files.isSymbolicLink(home.resolve(".codex/AGENTS.md")));
+    ByteArrayOutputStream second = new ByteArrayOutputStream();
+    assertEquals(0, Cli.run(argv, printer(second)));
+    assertTrue(second.toString(StandardCharsets.UTF_8).startsWith("UNCHANGED "));
+  }
+
+  @Test
+  void connectRefusesAnExistingDifferentFileWithExitOne(@TempDir Path root) throws Exception {
+    Path v = rulesVault(root);
+    Path home = Files.createDirectories(root.resolve("home"));
+    Files.createDirectories(home.resolve(".codex"));
+    Files.writeString(home.resolve(".codex/AGENTS.md"), "mine\n");
+    ByteArrayOutputStream sink = new ByteArrayOutputStream();
+    int code = Cli.run(new String[] {"connect", "codex", "--vault", v.toString(), "--home", home.toString()},
+        printer(sink));
+    assertEquals(1, code);
+    assertTrue(sink.toString(StandardCharsets.UTF_8).startsWith("REFUSED "));
+    assertEquals("mine\n", Files.readString(home.resolve(".codex/AGENTS.md")));
+  }
+
+  @Test
+  void connectWithoutClientOrWithUnknownClientIsUsageError(@TempDir Path root) throws Exception {
+    assertEquals(2, Cli.run(new String[] {"connect"}, devnull()));
+    assertEquals(2, Cli.run(new String[] {"connect", "deepseek", "--home", root.toString()}, devnull()));
+  }
+
+  @Test
+  void flagWithoutValueIsUsageErrorNotSilentDefault(@TempDir Path root) throws Exception {
+    assertEquals(2, Cli.run(new String[] {"doctor", "--vault"}, devnull()));
+    assertEquals(2, Cli.run(new String[] {"connect", "codex", "--home"}, devnull()));
+  }
 }

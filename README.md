@@ -91,6 +91,8 @@ container starts — no manual `/plugin` step.
     brain index <area_dir>
     brain recall <brain_root> "<phrase>" [--into LEVEL] [--max-results N]
     brain validate <file>     # a .brain.yml manifest or a note .md
+    brain doctor [--vault PATH] [--home PATH]       # read-only machine check; exit 1 on any FAIL
+    brain connect <codex|hermes|claude> [--vault PATH] [--home PATH]   # create a client's adapter, never overwrites
 
 ## Development
 

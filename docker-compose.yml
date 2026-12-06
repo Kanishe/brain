@@ -32,9 +32,16 @@ services:
       # the mount above: it was reset on every container recreation. With
       # CLAUDE_CONFIG_DIR it lives at /root/.claude/.claude.json, inside it.
       CLAUDE_CONFIG_DIR: /root/.claude
+      # Self-updater writes the npm global install into the container's writable
+      # layer, not into a volume: a half-finished update leaves /usr/local/bin/claude
+      # dangling and the entrypoint dies with a bare "claude: not found" (exit 127).
+      # Refresh the agent by rebuilding the image: docker compose build --no-cache.
+      DISABLE_AUTOUPDATER: "1"
       # Short machine name written into worklog cards (corp-mac, home-mac).
       # Set BRAIN_MACHINE in the host shell or in .env; empty means the agent asks.
       BRAIN_MACHINE: ${BRAIN_MACHINE:-}
+      # Where the vault is mounted; brain doctor and brain connect use it as the default vault.
+      BRAIN_VAULT: /brain
     #   # override the default bootstrap areas if needed
     #   BRAIN_AREAS: "work:confidential live:personal education:personal"
     #   # headless auth instead of interactive /login (subscription token, not an API key)
