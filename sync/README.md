@@ -130,6 +130,11 @@ Hermes loads `AGENTS.md` from its **working directory**. Chat sessions of the ga
 container's working directory (`/opt/hermes`) and does not: start it with `docker exec -it -w /opt/data hermes hermes`
 (put that in the shell function `hermes`). Check in a new session: "which rules did you load? list the sections".
 
+A Hermes skill that explains how to work with the vault without the CLI lives in `hermes/skills/brain-vault/`.
+Install it on the server (Hermes scans skills at the start of a session):
+`mkdir -p /root/.hermes/skills/note-taking/brain-vault`, copy `SKILL.md` there (for example with `scp` from a Mac),
+then `chown -R 10000:10000 /root/.hermes/skills/note-taking/brain-vault` so the agent can maintain it.
+
 The agent has no `brain` CLI inside that container: it writes worklog cards, but the index (`MOC.md`) is rebuilt
 later on a Mac with `brain index`. To give the agent a machine name for the `machine` field of cards, add a
 `docker-compose.override.yml` next to Hermes's compose file with `BRAIN_MACHINE: vps` (an override survives
