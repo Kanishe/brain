@@ -94,8 +94,13 @@ one more client of the hub, so the throttling, filters and deletion rules above 
 1. **rclone >= 1.66.** The `apt` package is too old for the bisync conflict flags. Install the official build:
    `curl -fsSL https://rclone.org/install.sh | sudo bash`, then `rclone version`.
 2. **Scripts.** Only `sync/` is needed: `git clone <the brain repository> ~/brain-tools`.
-3. **The hub remote.** Copy the `[brainhub]` section from a Mac as in Cutover step 3 (over `scp`, never through
-   chat or mail), `chmod 600 ~/.config/rclone/rclone.conf`, check `rclone lsd brainhub:`.
+3. **The hub remote, with its own app password.** Create a separate app password for the server (Cutover step 2,
+   name it `rclone-brain-vps`), so it can be revoked without touching the Macs. Then on the server:
+   `rclone config create brainhub mailru user=<login> speedup_enable=false`, and set the password without echo and
+   without shell history: `unset HISTFILE; read -rs P; rclone config password brainhub pass "$P"; unset P`.
+   `chmod 600 ~/.config/rclone/rclone.conf`, check `rclone lsd brainhub:`. Do not copy the Mac's section: the
+   `mailru` token inside it must not be shared between machines. Never move a remote with `rclone config show`: it
+   prints the password masked as `*** ENCRYPTED ***`, and rclone then fails with `Reveal failed ... illegal base64`.
 4. **Where the vault lives.** If Hermes runs in Docker, put the vault inside a folder the container already
    mounts, for example `/root/.hermes/brain` (the container sees it as `/opt/data/brain`), so no compose change
    is needed. Keep `rclone.conf` out of that folder: the agent can read everything the container mounts, so the
@@ -119,6 +124,16 @@ Hermes reads the shared rules from `agent/AGENTS.md` of the vault. Link it with 
 resolves both on the host and inside the container: `ln -s brain/agent/AGENTS.md /root/.hermes/AGENTS.md`
 (inside the container it is `/opt/data/AGENTS.md -> brain/agent/AGENTS.md`). An absolute target such as
 `/root/.hermes/brain/...` would be dangling inside the container.
+
+Hermes loads `AGENTS.md` from its **working directory**. Chat sessions of the gateway use `terminal.cwd` from
+`config.yaml` (`/opt/data`), so they pick the file up as is. The CLI started with `docker exec` inherits the
+container's working directory (`/opt/hermes`) and does not: start it with `docker exec -it -w /opt/data hermes hermes`
+(put that in the shell function `hermes`). Check in a new session: "which rules did you load? list the sections".
+
+The agent has no `brain` CLI inside that container: it writes worklog cards, but the index (`MOC.md`) is rebuilt
+later on a Mac with `brain index`. To give the agent a machine name for the `machine` field of cards, add a
+`docker-compose.override.yml` next to Hermes's compose file with `BRAIN_MACHINE: vps` (an override survives
+`git pull`; editing the tracked compose file does not).
 
 ## Checking that it works
 
