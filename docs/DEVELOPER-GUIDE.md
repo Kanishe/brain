@@ -36,7 +36,7 @@
 
 | Путь | Что там |
 |:---|:---|
-| `src/main/java/brain/` | CLI: `Cli`, `Init`, `Index`, `Recall`, `Schema`, `Frontmatter`, `Yamls`, `Migrate` |
+| `src/main/java/brain/` | CLI: `Cli`, `Init`, `Index`, `Recall`, `Schema`, `Frontmatter`, `Yamls`, `Migrate`, `Doctor`, `Connect`, `Machine`, `Host` |
 | `src/test/java/brain/` | JUnit 5, по тесту на класс (`CliTest`, `RecallTest`, …) |
 | `bin/brain` | обёртка над jar, задаёт UTF-8 |
 | `templates/` | `note.md` (образец заметки), `area.brain.yml` (образец манифеста) |
@@ -121,11 +121,47 @@ brain validate /brain/work/.brain.yml
 brain validate /brain/work/2026-05-31_auth-service.md
 ```
 
+### `brain doctor [--vault ПУТЬ] [--home ПУТЬ]`
+
+**Для чего:** проверить машину и vault, ничего не меняя. Хранилище: `--vault`, затем `BRAIN_VAULT`, затем
+`<home>/brain`; домашняя папка: `--home`, затем `user.home`. Код возврата `1`, если есть хотя бы один `FAIL`;
+предупреждения (`WARN`) код не меняют. Строки вида `OK|WARN|FAIL|SKIP <проверка>: <сообщение>` и итоговая сводка.
+
+| Проверка | Что смотрит | Когда FAIL |
+|:---|:---|:---|
+| `vault` | каталог есть, `agent/AGENTS.md` непустой | нет каталога или пустые правила |
+| `manifests` | в каждой области (кроме `agent`, `templates`, `tasks`, скрытых) есть корректный `.brain.yml` | манифест не проходит `Schema.validateManifest` или не читается; без манифеста только WARN |
+| `conflicts` | файлы `*.conflict*`, `*.sync-conflict-*` вне скрытых папок; `MOC.conflict*` игнорируются | конфликт внутри `agent/` (правила правили на двух машинах) |
+| `sync` | `.sync-status`: слово `ok` и возраст | слово не `ok`; старше 24 часов — WARN; нечитаемый файл — WARN |
+| `adapter codex` / `hermes` | `~/.codex/AGENTS.md`, `~/AGENTS.md` ведут на общий файл (симлинк, в том числе относительный); клиент не установлен — SKIP | оборванная ссылка, ссылка на другой файл, свой файл с другим текстом; точная копия — WARN |
+| `adapter claude` | в `~/.claude/CLAUDE.md` есть строка `@<vault>/agent/AGENTS.md` | файл есть, строки нет |
+| `rclone`, `launchd` | только на Mac: `rclone` в `PATH`, загружен `com.brain.sync` | только WARN; вне Mac одна строка `SKIP host` |
+
+Адаптеры Codex и Hermes, `rclone` и `launchd` существуют на хосте, а не в контейнере, поэтому полную проверку
+запускают на Mac: `mvn -q -DskipTests package && BRAIN_JAR=target/brain-tools.jar bin/brain doctor` (нужен JDK 21).
+В контейнере (`BRAIN_VAULT=/brain`) команда проверяет vault, манифесты, конфликты, статус синхронизации и
+подключение Claude; остальное даёт `SKIP`.
+
+### `brain connect <codex|hermes|claude> [--vault ПУТЬ] [--home ПУТЬ]`
+
+**Для чего:** подключить клиента к общим правилам. Идемпотентна, существующие файлы **не перезаписывает и не
+правит**. Печатает `CREATED|UNCHANGED|REFUSED <сообщение>`.
+- `codex` и `hermes`: создаёт симлинк `~/.codex/AGENTS.md` и `~/AGENTS.md` на `<vault>/agent/AGENTS.md` (нужные
+  каталоги создаёт сама).
+- `claude`: создаёт `~/.claude/CLAUDE.md` со строкой `@<vault>/agent/AGENTS.md`, если файла нет.
+- Уже подключено или точная копия: `UNCHANGED`, код `0`. Другой файл, чужая или оборванная ссылка, `CLAUDE.md`
+  без нужной строки: `REFUSED`, код `1`, файл не тронут; в сообщении команда `diff` или строка, которую нужно
+  добавить вручную. Нет общих правил в vault: `REFUSED` (сначала дождитесь синхронизации).
+- Неизвестный клиент или нет аргумента: код `2`. DeepSeek через файл не подключается: правила в него передаёт
+  обёртка клиента.
+- Агенту в контейнере эта команда не разрешена (`claude/settings.json`): в контейнере она создала бы ссылки в
+  `/root`, а не на Mac.
+
 ### Что в коде есть, но командой не стало
 
 - `Migrate` (`needsMigration`, `migrateNote`) — миграция шапки на текущую версию схемы. Покрыта тестами, в
   `Cli` не подключена.
-- Планируются: `brain connect` / `brain doctor` (этап 3) и `brain mcp` (этапы 4–5). Ни одной из них пока нет.
+- Планируется `brain mcp` (этапы 4–5); пока его нет.
 
 ## 4. Форматы данных
 
