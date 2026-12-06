@@ -95,12 +95,13 @@ one more client of the hub, so the throttling, filters and deletion rules above 
    `curl -fsSL https://rclone.org/install.sh | sudo bash`, then `rclone version`.
 2. **Scripts.** Only `sync/` is needed: `git clone <the brain repository> ~/brain-tools`.
 3. **The hub remote, with its own app password.** Create a separate app password for the server (Cutover step 2,
-   name it `rclone-brain-vps`), so it can be revoked without touching the Macs. Then on the server:
-   `rclone config create brainhub mailru user=<login> speedup_enable=false`, and set the password without echo and
-   without shell history: `unset HISTFILE; read -rs P; rclone config password brainhub pass "$P"; unset P`.
-   `chmod 600 ~/.config/rclone/rclone.conf`, check `rclone lsd brainhub:`. Do not copy the Mac's section: the
-   `mailru` token inside it must not be shared between machines. Never move a remote with `rclone config show`: it
-   prints the password masked as `*** ENCRYPTED ***`, and rclone then fails with `Reveal failed ... illegal base64`.
+   name it `rclone-brain-vps`), so it can be revoked without touching the Macs. Then on the server run
+   `rclone config` and answer as in Cutover step 3 (name `brainhub`, storage `mailru`, your login, the new app
+   password, `speedup_enable` = 2). `chmod 600 ~/.config/rclone/rclone.conf`, check `rclone lsd brainhub:`. Do not
+   copy the Mac's section: the `mailru` token inside it must not be shared between machines. Never move a remote
+   with `rclone config show`: it prints the password masked as `*** ENCRYPTED ***`, and rclone then fails with
+   `Reveal failed ... illegal base64`. If the password has to be replaced in an existing remote, set it without
+   echo and without shell history: `unset HISTFILE; read -rs P; rclone config password brainhub pass "$P"; unset P`.
 4. **Where the vault lives.** If Hermes runs in Docker, put the vault inside a folder the container already
    mounts, for example `/root/.hermes/brain` (the container sees it as `/opt/data/brain`), so no compose change
    is needed. Keep `rclone.conf` out of that folder: the agent can read everything the container mounts, so the
