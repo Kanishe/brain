@@ -1,7 +1,7 @@
 # Руководство разработчика: portable-brain
 
-Для тех, кто меняет код, образ, правила агента или синхронизацию. Как пользоваться системой каждый день:
-[USER-GUIDE.md](USER-GUIDE.md).
+Для тех, кто меняет код, образ, правила агента или синхронизацию. Как подключить машину или агента и как
+пользоваться памятью каждый день: [USER-GUIDE.md](USER-GUIDE.md); здесь устройство и справочник.
 
 ## 1. Архитектура
 
@@ -41,6 +41,7 @@
 | `bin/brain` | обёртка над jar, задаёт UTF-8 |
 | `templates/` | `note.md` (образец заметки), `area.brain.yml` (образец манифеста) |
 | `conventions/` | формат манифеста, заметки, индекса и маршрутизация; агент читает из `/opt/brain/conventions/` |
+| `hermes/skills/<имя>/SKILL.md` | скилы для Hermes на сервере (`brain-vault`); в образ не входят, ставятся на сервер вручную (раздел 9) |
 | `skills/<имя>/SKILL.md` | скилы агента (`zapishi`, `vspomni`, `potreniruy`, `brain-init`, `setup-work`, `new-project`) |
 | `hooks/check-setup.sh` | хук SessionStart (предлагает `setup-work`, если не подключена ни одна работа) |
 | `claude/managed-settings.json` | регистрация хуков, ставится в `/etc/claude-code/managed-settings.json` |
@@ -48,8 +49,8 @@
 | `CLAUDE.md` | инструкции агента (адаптер): окружение, ядро правил, импорт `@/brain/agent/AGENTS.md` |
 | `Dockerfile`, `docker-compose.yml`, `docker-entrypoint.sh` | образ и запуск |
 | `npx-skills.txt` | сторонние скилы, ставятся на этапе сборки образа |
-| `sync/` | синхронизация vault: `brain-sync.sh`, `filters.txt`, `install-launchd.sh`, `uninstall-launchd.sh`, `probe-remote.sh`, [README](../sync/README.md) |
-| `test/e2e.sh`, `test/sync-test.sh` | сквозная проверка CLI и сценарные тесты синхронизации |
+| `sync/` | синхронизация vault: `brain-sync.sh`, `filters.txt`, `install-launchd.sh`, `uninstall-launchd.sh`, `install-cron.sh`, `uninstall-cron.sh`, `probe-remote.sh`, [README](../sync/README.md) |
+| `test/e2e.sh`, `test/sync-test.sh`, `test/cron-install-test.sh`, `test/sync-chown-test.sh` | сквозная проверка CLI и сценарные тесты синхронизации |
 | `.github/workflows/ci.yml` | CI: unit-тесты, сборка jar, e2e |
 | `.claude/.plans/` | планы работ (не в `src/`; в `.gitignore` не входит, но каталог неотслеживаемый) |
 
@@ -236,6 +237,7 @@ brain validate /brain/work/2026-05-31_auth-service.md
 | Unit-тесты (JUnit 5) | `mvn -B test` | JDK 21 |
 | Сборка jar | `mvn -B -q -DskipTests package` | создаёт `target/brain-tools.jar` |
 | Сквозной тест CLI | `bash test/e2e.sh` | временный vault, без Docker и Claude; проверяет init, index, recall (в том числе кириллицу и `--into`), validate |
+| Установщик cron, `BRAIN_SYNC_CHOWN` | `test/cron-install-test.sh`, `test/sync-chown-test.sh` | любая Linux/macOS: подставные `crontab`, `rclone` и `chown`; 13 и 6 проверок |
 | Сценарии синхронизации | `test/sync-test.sh` | **хост с `rclone`**; по умолчанию две локальные папки как «Mac» и локальный «хаб». `BRAIN_TEST_HUB=remote:folder` гоняет те же сценарии на настоящем облаке (папка удаляется) |
 
 CI (`.github/workflows/ci.yml`) на push в `main`, теги `v*` и PR в `main`: unit-тесты → сборка jar → e2e.
@@ -254,11 +256,14 @@ CI (`.github/workflows/ci.yml`) на push в `main`, теги `v*` и PR в `mai
 | `sync/brain-sync.sh --dry-run` | то же без изменений; флаги независимы (`--resync --dry-run` — разрешённая пара) |
 | `sync/install-launchd.sh` | ставит LaunchAgent `com.brain.sync` (каждые 900 с и при входе) |
 | `sync/uninstall-launchd.sh` | снимает расписание |
+| `sync/install-cron.sh` | то же на Linux (сервер): блок в `crontab` в минуты 7, 22, 37, 52, `flock` против наложения запусков; `--print` только показывает блок |
+| `sync/uninstall-cron.sh` | убирает этот блок, остальные строки `crontab` не трогает |
 | `sync/probe-remote.sh <remote:папка>` | показывает, умеет ли хранилище modtime и хэши (во временной папке) |
 
 Переменные раннера: `BRAIN_REMOTE` (обязательно, например `brainhub:brain`), `BRAIN_ROOT`, `BRAIN_SYNC_COMPARE`
 (`size,modtime`), `BRAIN_SYNC_EXTRA`, `BRAIN_SYNC_MAX_DELETE` (процент числа файлов, по умолчанию 25),
-`BRAIN_SYNC_STATE` (`~/.cache/brain-sync`), `BRAIN_SYNC_FILTERS`, `RCLONE`.
+`BRAIN_SYNC_STATE` (`~/.cache/brain-sync`), `BRAIN_SYNC_FILTERS`, `BRAIN_SYNC_CHOWN` (`uid:gid`, нужен, когда
+rclone работает от root, а агент читает vault от другого uid, как Hermes в Docker), `RCLONE`.
 
 Инварианты, которые нельзя ломать:
 - всегда `--checkers 2 --transfers 2 --tpslimit 2`: без них Mail.ru включает антибот и блокирует час;
@@ -270,7 +275,63 @@ CI (`.github/workflows/ci.yml`) на push в `main`, теги `v*` и PR в `mai
 - смена `filters.txt` требует `--resync` на каждой машине по очереди (раннер хранит хэш фильтров и откажется
   работать).
 
-## 9. Рабочий процесс над репозиторием
+## 9. Агенты и адаптеры
+
+Подключение агента — это ссылка (адаптер) на `agent/AGENTS.md` в том месте, откуда агент читает инструкции.
+Пошаговая инструкция для пользователя: [USER-GUIDE.md](USER-GUIDE.md), раздел 5. Здесь устройство.
+
+### Как сейчас устроены адаптеры
+
+| Клиент | Адаптер | Как проверяется | Особенности |
+|:---|:---|:---|:---|
+| Claude Code (Docker) | `/root/.claude/CLAUDE.md` из образа со строкой `@/brain/agent/AGENTS.md` | `brain doctor` в контейнере: `adapter claude` | vault смонтирован как `/brain`; файл копируется entrypoint-ом при каждом старте |
+| Claude Code (хост) | `~/.claude/CLAUDE.md` со строкой `@<vault>/agent/AGENTS.md` | `brain doctor`: `adapter claude` | `brain connect claude` создаёт файл, существующий не правит |
+| Codex | симлинк `~/.codex/AGENTS.md` | `brain doctor`: `adapter codex` | |
+| Hermes (хост Mac) | симлинк `~/AGENTS.md`, запуск `--in ~/` | `brain doctor`: `adapter hermes` | `SOUL.md` не трогать |
+| Hermes (Docker, VPS) | относительный симлинк `/root/.hermes/AGENTS.md` -> `brain/agent/AGENTS.md` | в контейнере: `ls -l /opt/data/AGENTS.md` | см. ниже |
+
+Правила, общие для всех:
+- **Один источник.** Адаптер — ссылка или одна строка импорта, не копия. Копия допустима только там, где ссылки
+  запрещены; `brain doctor` показывает её как `WARN`, потому что она перестанет следовать правкам.
+- **Существующие файлы не перезаписываются** ни `brain connect`, ни ручной инструкцией: чужой файл читают и
+  решают, сливать ли.
+- **В Docker ссылка относительная**, иначе она оборвана с одной из сторон (путь хоста не существует в
+  контейнере, путь контейнера не существует на хосте).
+
+### Hermes в Docker (VPS)
+
+- Hermes читает `AGENTS.md` из **рабочего каталога** сессии, родительские каталоги не просматривает. Шлюз (чаты)
+  берёт каталог из `terminal.cwd` в `config.yaml` (`/opt/data`); консоль через `docker exec` наследует каталог
+  контейнера (`/opt/hermes`), поэтому её запускают с `-w /opt/data`.
+- Защита записи Hermes (`HERMES_WRITE_SAFE_ROOT`, у нас `/opt/data`) разрешает ему писать в `/opt/data/brain`; сам
+  `AGENTS.md` и `SOUL.md` он перезаписывать не должен.
+- Процессы Hermes идут от `uid 10000`, `rclone` на хосте от root: после каждого синка vault передаётся
+  пользователю агента (`BRAIN_SYNC_CHOWN=10000:10000`), иначе агент не сможет писать карточки.
+- `rclone.conf` лежит в `/root/.config/rclone/` (вне монтируемой папки): контейнер его не видит. На сервере свой
+  пароль приложения Mail.ru, токен с Mac не переносят.
+- В контейнере нет команды `brain`, поэтому агенту нужен скилл `hermes/skills/brain-vault/SKILL.md`. Установка:
+  `mkdir -p /root/.hermes/skills/note-taking/brain-vault`, копия файла, `chown -R 10000:10000` на эту папку;
+  Hermes сканирует скилы при старте сессии. Описание скилла в Hermes ограничено 60 символами.
+- `/opt/hermes-src` на сервере — клон `NousResearch/hermes-agent` с локальными правками. Свои настройки compose
+  кладут в `docker-compose.override.yml`, а не в отслеживаемый файл.
+- Расписание на сервере: `sync/install-cron.sh` (блок между маркерами `# >>> brain-sync` и `# <<< brain-sync`,
+  `flock -n`, минуты 7, 22, 37, 52). Тесты: `test/cron-install-test.sh`, `test/sync-chown-test.sh`.
+
+### Как добавить нового клиента в `brain connect` и `brain doctor`
+
+1. В `Machine.clients(home)` добавьте `Client(имя, marker, adapter, kind)`: `marker` — каталог, по наличию которого
+   `doctor` считает клиента установленным (иначе `SKIP`), `adapter` — файл, который должен нести правила, `kind` —
+   `SYMLINK` (ссылка на общий файл) или `IMPORT_LINE` (строка `@путь` внутри файла).
+2. `Doctor.checkAdapters` и `Connect.connect` перебирают `Machine.clients`, отдельного кода для нового клиента с
+   существующим `kind` писать не надо.
+3. Тесты: `DoctorTest` (клиент не установлен, нет адаптера, верный, оборванный, чужой) и `ConnectTest` (создан,
+   повторный запуск, отказ при чужом файле), по образцу `codex`.
+4. Новый вид адаптера (не ссылка и не строка импорта): добавьте значение `Machine.Kind` и ветки в `Doctor` и
+   `Connect`; перед этим решите, как он проверяется командой `doctor` и почему не перезапишет чужой файл.
+5. Опишите клиента в таблицах USER-GUIDE (раздел 2) и этой справке. Клиенты без файла инструкций (API) в
+   `brain connect` не добавляются: им нужна обёртка.
+
+## 10. Рабочий процесс над репозиторием
 
 Это правила из `agent/AGENTS.md` (vault); `CLAUDE.md` в репозитории держит минимум на случай, если vault не
 смонтирован.
@@ -295,7 +356,7 @@ CI (`.github/workflows/ci.yml`) на push в `main`, теги `v*` и PR в `mai
 - **Не выносить наружу:** содержимое областей `work` и `confidential` не попадает в публичные репозитории,
   описания MR и внешние сервисы без OK. Это относится и к документации в этом репозитории.
 
-## 10. Известные ограничения
+## 11. Известные ограничения
 
 - Поиск ключевой (подстрока в `summary`, `keywords`, `tags`): синонимов и опечаток не понимает. Качество
   зависит от `keywords` в шапке.

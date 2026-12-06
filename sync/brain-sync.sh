@@ -12,6 +12,9 @@ STATE="${BRAIN_SYNC_STATE:-$HOME/.cache/brain-sync}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FILTERS="${BRAIN_SYNC_FILTERS:-$HERE/filters.txt}"
 RCLONE="${RCLONE:-rclone}"
+# Optional owner (for example 10000:10000) for the vault after a real run: needed when rclone runs as
+# root but the agent that reads and writes the vault runs as another uid (Hermes in Docker).
+CHOWN="${BRAIN_SYNC_CHOWN:-}"
 
 resync=0
 dry=0
@@ -57,6 +60,9 @@ log="$STATE/sync.log"
 if "$RCLONE" "$@" >>"$log" 2>&1; then
   if [ "$dry" != 1 ]; then
     printf '%s ok\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" > "$BRAIN_ROOT/.sync-status"
+    if [ -n "$CHOWN" ]; then
+      chown -R "$CHOWN" "$BRAIN_ROOT" || echo "warning: chown failed for $BRAIN_ROOT" >&2
+    fi
   fi
 else
   rc=$?
